@@ -140,9 +140,9 @@ interface TeleVaultRendererApi {
   uploadArquivos?(items: UploadQueueInputItem[]): Promise<ApiEnvelope<UploadQueueResult>>;
   listLocalDrives(): Promise<ApiEnvelope<LocalDriveInfo[]>>;
   pickLocalFolder(): Promise<ApiEnvelope<{ canceled: boolean; path?: string }>>;
-  previewLocalRoot(input: { localPath: string; mode: 'backup' | 'mirror'; displayName?: string }): Promise<ApiEnvelope<LocalRootPreview>>;
+  previewLocalRoot(input: { localPath: string; mode: 'backup' | 'mirror'; displayName?: string; ignoreDevArtifacts?: boolean }): Promise<ApiEnvelope<LocalRootPreview>>;
   listLocalRoots(): Promise<ApiEnvelope<LocalRootStatus[]>>;
-  addLocalRoot(input: { localPath: string; displayName?: string; mode: 'backup' | 'mirror'; customExclusions?: string[] }): Promise<ApiEnvelope<LocalRootStatus>>;
+  addLocalRoot(input: { localPath: string; displayName?: string; mode: 'backup' | 'mirror'; ignoreDevArtifacts?: boolean; customExclusions?: string[] }): Promise<ApiEnvelope<LocalRootStatus>>;
   updateLocalRootMode(input: { id: string; mode: 'backup' | 'mirror' }): Promise<ApiEnvelope<LocalRootStatus>>;
   setLocalRootPaused(input: { id: string; paused: boolean }): Promise<ApiEnvelope<LocalRootStatus>>;
   removeLocalRoot(input: { id: string; deleteRemote: boolean }): Promise<ApiEnvelope<{ removed: boolean; deletedRemote: boolean }>>;

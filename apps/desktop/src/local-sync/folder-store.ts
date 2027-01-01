@@ -191,6 +191,7 @@ export class LocalRootStore {
       isDrive,
       isSystemDrive,
       protectedRoots,
+      ignoreDevArtifacts: Boolean(input.ignoreDevArtifacts),
     });
     const overlap = findOverlappingRoot(this._deps.getRoots(), normalizedPath);
     const warnings = buildWarnings(isDrive, isSystemDrive, mode);
@@ -210,10 +211,12 @@ export class LocalRootStore {
   }
 
   add(input: AddLocalRootInput): LocalRootConfig {
+    const ignoreDevArtifacts = Boolean(input.ignoreDevArtifacts);
     const preview = this.preview({
       localPath: input.localPath,
       mode: input.mode,
       displayName: input.displayName,
+      ignoreDevArtifacts,
     });
     if (preview.overlapWith) {
       throw new Error(`Esta pasta se sobrepõe à raiz já configurada: ${preview.overlapWith}`);
@@ -231,6 +234,7 @@ export class LocalRootStore {
       isDrive: preview.isDrive,
       isSystemDrive: preview.isSystemDrive,
       paused: false,
+      ignoreDevArtifacts,
       customExclusions,
       createdAt: (this._deps.now ?? Date.now)(),
     };
@@ -304,6 +308,7 @@ export function normalizeStoredLocalRoots(raw: unknown): LocalRootConfig[] {
       isDrive: Boolean(candidate.isDrive),
       isSystemDrive: Boolean(candidate.isSystemDrive),
       paused: Boolean(candidate.paused),
+      ...(candidate.ignoreDevArtifacts === true ? { ignoreDevArtifacts: true } : {}),
       customExclusions,
       createdAt: Number(candidate.createdAt) || 0,
     });

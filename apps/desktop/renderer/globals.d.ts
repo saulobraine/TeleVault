@@ -450,6 +450,7 @@ declare namespace TeleVaultLocalRoots {
     localPath: string;
     mode: RootMode;
     displayName?: string;
+    ignoreDevArtifacts?: boolean;
   }
 
   interface RootPreview {
@@ -472,6 +473,7 @@ declare namespace TeleVaultLocalRoots {
     isDrive: boolean;
     isSystemDrive: boolean;
     paused: boolean;
+    ignoreDevArtifacts?: boolean;
     state: RootState;
     exclusions: string[];
     lastSyncAt?: number;
@@ -483,6 +485,7 @@ declare namespace TeleVaultLocalRoots {
     localPath: string;
     displayName?: string;
     mode: RootMode;
+    ignoreDevArtifacts?: boolean;
     customExclusions?: string[];
   }
 

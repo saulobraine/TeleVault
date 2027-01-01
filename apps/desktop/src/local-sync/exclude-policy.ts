@@ -33,10 +33,40 @@ export const NOISE_EXTENSIONS: readonly string[] = Object.freeze([
   '.crdownload',
 ]);
 
+/**
+ * Common VCS, dependency, build, cache and temporary directories typically
+ * ignored by `.gitignore` across JS/TS, Python, Rust, Java, .NET and IDEs.
+ */
+export const DEFAULT_IGNORED_DIRS: readonly string[] = Object.freeze([
+  '.git',
+  'node_modules',
+  '.venv',
+  'venv',
+  '__pycache__',
+  '.pytest_cache',
+  '.mypy_cache',
+  'dist',
+  'build',
+  'out',
+  'target',
+  '.next',
+  '.nuxt',
+  '.turbo',
+  '.cache',
+  'coverage',
+  '.gradle',
+  'bin',
+  'obj',
+  '.idea',
+  '.vscode',
+]);
+
 export interface ExcludePolicyInput {
   isDrive: boolean;
   isSystemDrive: boolean;
   protectedRoots: readonly string[];
+  /** When true, ignores common VCS, dependency, build, cache and IDE directories. Defaults to false. */
+  ignoreDevArtifacts?: boolean;
   customExclusions?: readonly string[];
 }
 
@@ -85,6 +115,7 @@ function pathMatchesRule(normalizedRel: string, segments: readonly string[], rul
 export function buildExclusionsList(input: ExcludePolicyInput): string[] {
   const collected: string[] = [...SYSTEM_DRIVE_EXCLUSIONS];
   if (input.isSystemDrive) collected.push(...EXTRA_SYSTEM_EXCLUSIONS);
+  if (input.ignoreDevArtifacts) collected.push(...DEFAULT_IGNORED_DIRS);
   for (const protectedRoot of input.protectedRoots) {
     if (protectedRoot.trim()) collected.push(normalizeWindowsPath(protectedRoot));
   }
@@ -104,9 +135,10 @@ export function createExcludePolicy(input: ExcludePolicyInput): ExcludePolicy {
   const displayRules = buildExclusionsList(input);
   const protectedRoots = input.protectedRoots.filter((item) => item.trim().length > 0);
   const hardRules = SYSTEM_DRIVE_EXCLUSIONS.map(normalizeRule);
+  const devArtifactRules = input.ignoreDevArtifacts ? DEFAULT_IGNORED_DIRS.map(normalizeRule) : [];
   const systemRules = input.isSystemDrive ? EXTRA_SYSTEM_EXCLUSIONS.map(normalizeRule) : [];
   const customRules = (input.customExclusions ?? []).map(normalizeRule).filter(Boolean);
-  const allSegmentRules = [...hardRules, ...systemRules, ...customRules];
+  const allSegmentRules = [...hardRules, ...devArtifactRules, ...systemRules, ...customRules];
 
   return {
     rules: displayRules,
