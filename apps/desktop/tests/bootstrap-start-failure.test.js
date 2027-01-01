@@ -192,7 +192,8 @@ test('startup: syncRootPath invalido cai para o padrao logado e o boot continua 
     const runtime = boot.getCfApiRuntime();
     assert.ok(runtime && runtime.syncRootPath !== 'C:\\', 'runtime recebe a raiz padrao');
     const logs = readAllLogs(dataDir);
-    assert.ok(logs.includes('syncRootPath inválido'), 'fallback registrado no log do servidor');
+    assert.ok(logs.includes('Pasta sincronizada inválida'), 'fallback registrado no log do servidor sem expor o caminho absoluto');
+    assert.equal(logs.includes('C:\\'), false, 'o log não deve expor o caminho absoluto inválido');
     const saved = JSON.parse(fs.readFileSync(path.join(dataDir, 'config.json'), 'utf8'));
     assert.equal(saved.syncRootPath, runtime.syncRootPath);
   } finally {

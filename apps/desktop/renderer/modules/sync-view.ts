@@ -92,7 +92,7 @@ namespace TeleVaultUI {
       this._dom.setText('syncStripMeta', `Sessão: ${t.dcLabel || '—'} • Latência: ${lat} • Velocidade: ${speed}`);
     }
 
-    private _resolveBaseDriveLabel(state: RendererState): string {
+    private _resolveBaseDrivePath(state: RendererState): string {
       if (state.mounted?.mode === 'cfapi' && state.mounted.mountPath) return state.mounted.mountPath;
       if (state.mountMode === 'cfapi' && state.syncRootPath) return state.syncRootPath;
       const dl = (state.mounted && state.mounted.letter) || state.letter || 'T';
@@ -100,9 +100,14 @@ namespace TeleVaultUI {
     }
 
     private _renderDriveSummary(state: RendererState): void {
-      const base = this._resolveBaseDriveLabel(state);
-      this._dom.setText('syncDrivePath', `em ${base}`);
-      this._dom.setText('syncBreadDrive', base);
+      const base = this._resolveBaseDrivePath(state);
+      const label = state.mountMode === 'cfapi' || state.mounted?.mode === 'cfapi' ? 'TeleVault' : base;
+      this._dom.setText('syncDrivePath', `em ${label}`);
+      this._dom.setText('syncBreadDrive', label);
+      const nativeRoot = state.mountMode === 'cfapi' || state.mounted?.mode === 'cfapi';
+      const brandCrumb = this._dom.byId('brandDriveName');
+      brandCrumb?.classList.toggle('hidden', nativeRoot);
+      brandCrumb?.previousElementSibling?.classList.toggle('hidden', nativeRoot);
       if (state.stats) this._dom.setText('syncTotalCloud', `${Formatters.bytes(state.stats.bytes || 0)} / Ilimitado`);
     }
 
@@ -400,7 +405,7 @@ namespace TeleVaultUI {
 
     private async _copySyncPath(): Promise<void> {
       const state = this._store.state;
-      const base = state ? this._resolveBaseDriveLabel(state) : 'T:\\';
+      const base = state ? this._resolveBaseDrivePath(state) : 'T:\\';
       const vol = (state && state.brand && state.brand.volumeLabel) || 'TeleVault';
       const isCfapi = state?.mountMode === 'cfapi' || state?.mounted?.mode === 'cfapi';
       const target = isCfapi ? `${base.replace(/\\+$/, '')}\\Telegram` : `${base}${vol}\\Telegram`;

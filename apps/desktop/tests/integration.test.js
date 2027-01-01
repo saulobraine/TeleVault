@@ -480,7 +480,7 @@ test('backupNow serializado aguarda execução em andamento e aborta sem sobresc
   // lança) e o backup fecha como inconclusivo-válido, sem sobrescrever.
   assert.equal(findCalls, 3);
   assert.equal(publish.mock.callCount(), 1);
-  assert.equal(engine.config.lastBackupMsgId, 1);
+  assert.equal(engine.config.lastBackupMsgId, undefined, 'checkpoint não avança quando a publicação não pode ser confirmada por leitura');
   assert.equal(storage.messages.size, 1);
 });
 
@@ -719,6 +719,28 @@ test('listMissingMedia e Engine.verifyMissingSync identificam mídias novas e ig
   assert.equal(engine.state().sync.faltantesSync.totalFaltantes, 1);
 });
 
+test('sincronizarFaltantes busca mídias antigas mesmo quando o cursor da conversa já avançou', async (t) => {
+  const engine = await startEngine(t);
+  const ref = { type: 'self' };
+  const minIds = [];
+  const fakeTg = {
+    async *scanMedia(_ref, minId) {
+      minIds.push(minId);
+      if (minId < 12) yield { msg: { id: 12, date: 1700000020 }, info: { name: 'arquivo_antigo.pdf', size: 2500, mime: 'application/pdf' } };
+    },
+  };
+  engine.tg = fakeTg;
+  engine.saveSync({ conversas: [{ key: 'self', title: 'Mensagens Salvas', kind: 'salvas', ref, on: true, lastId: 50 }] });
+
+  const pending = await engine.verifyMissingSync();
+  assert.equal(pending.totalFaltantes, 1);
+  assert.equal(minIds[0], 0, 'a verificação deve examinar o histórico, não apenas mensagens posteriores ao cursor');
+
+  const imported = await engine.sincronizarFaltantes();
+  assert.equal(imported, 1);
+  assert.equal(minIds[1], 11, 'a sincronização deve voltar ao ponto anterior à mídia faltante');
+  assert.equal(engine.index.stats().files, 1);
+});
 test('verifyIntegrity não gera falsos positivos para arquivos sincronizados em claro e valida cifrados', async (t) => {
   const engine = await startEngine(t);
   await engine.vaultConfigurar({ password: 'senha integridade' });

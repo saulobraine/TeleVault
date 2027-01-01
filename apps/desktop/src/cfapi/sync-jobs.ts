@@ -517,7 +517,7 @@ export class SyncJobService {
     if (this._pathLocks.has(key)) {
       item.state = 'failed';
       item.error = 'path-busy';
-      this._touch(job);
+      this._touch(job, true);
       return;
     }
     this._pathLocks.add(key);
@@ -533,13 +533,13 @@ export class SyncJobService {
       item.state = 'failed';
       item.error = safeErrorCode(error);
       this._log(`[sync] item-failed job=${job.jobId} path=${item.path} error=${item.error}`);
-      this._touch(job);
+      this._touch(job, true);
     } finally {
       this._pathLocks.delete(key);
       this._setCurrentPath(job, null);
       if (item.state === 'failed') this._deps.onFolderItemOutcome?.(item.path, item.error || 'job-failed');
       if (isSuccessfulItemState(item.state)) this._deps.onFolderItemOutcome?.(item.path, null);
-      this._touch(job);
+      this._touch(job, TERMINAL_ITEM_STATES.has(item.state));
     }
   }
 
@@ -824,28 +824,29 @@ export class SyncJobService {
    * one synchronous turn collapse into a single latest-state delivery on the
    * microtask queue (order is monotonic per job); terminal job states flush
    * synchronously so reentrant listeners (e.g. cancel on last-done) keep firing
-   * before the run loop advances. A touch issued from inside onUpdate during a
-   * flush is likewise delivered synchronously, in revision order. getStatus
-   * stays synchronous and always reads live state, never the coalesced delivery.
+   * before the run loop advances. Only the transition that makes an item
+   * terminal forces a synchronous flush; later progress touches stay coalesced.
+   * A touch issued from inside onUpdate during a flush is likewise delivered
+   * synchronously, in revision order. getStatus stays synchronous and always
+   * reads live state, never the coalesced delivery.
    * ponytail: microtask window preserves short-lived states (retrying) that a
    * frame/immediate window drops; upgrade only with a listener contract that
    * explicitly tolerates dropped intermediates.
    */
-  private _touch(job: MutableJob): void {
+  private _touch(job: MutableJob, forceSynchronous = false): void {
     job.updatedAt = (this._deps.now ?? Date.now)();
     const onUpdate = this._deps.onUpdate;
     if (typeof onUpdate !== 'function') return;
     job.snapshotRevision += 1;
     job.pendingSnapshotRevision = job.snapshotRevision;
     // Flush synchronously when already inside a flush (reentrant touch from
-    // onUpdate), when the job just reached a terminal state, OR when any
-    // item just reached a terminal item state. Listeners that cancel on
-    // item-done (T2/V3) depend on that transition being delivered before
+    // onUpdate), when the job reaches a terminal state, or when the caller
+    // reports the exact item transition to a terminal state. Listeners that
+    // cancel on item-done depend on that transition being delivered before
     // _run advances to the next item; deferring it to a microtask lets the
     // loop park on the next gated upload with cancel never requested.
     // (Regression 39964ea: item-done is non-terminal at job level.)
-    const itemJustFinished = job.items.some((item) => TERMINAL_ITEM_STATES.has(item.state));
-    if (job.flushingSnapshot || isTerminalJob(job.state) || itemJustFinished) {
+    if (job.flushingSnapshot || isTerminalJob(job.state) || forceSynchronous) {
       this._flushSnapshot(job);
       return;
     }

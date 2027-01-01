@@ -26,6 +26,8 @@ namespace TeleVaultUI {
       this._dom.byId('btnUnmount')!.onclick = () => this._ipc.call(this._dom.byId('btnUnmount'), 'desmontar');
       this._dom.byId('driveLetterSelect')!.addEventListener('focus', () => this._ipc.raw.letras());
       this._dom.byId('btnVerifyIntegrity')!.onclick = () => this._verifyIntegrity();
+      this._dom.byId('btnCloseIntegrityDetails')?.addEventListener('click', () => this._closeIntegrityDetails());
+      this._dom.byId('btnCloseIntegrityDetailsFooter')?.addEventListener('click', () => this._closeIntegrityDetails());
     }
 
     render(state: RendererState): void {
@@ -57,10 +59,6 @@ namespace TeleVaultUI {
     private _isNativeMode(state: RendererState, mounted: MountedInfo | null | undefined): boolean {
       if (mounted) return mounted.mode === 'cfapi';
       return state.mountMode === 'cfapi';
-    }
-
-    private _resolveSyncRootPath(state: RendererState, mounted: MountedInfo | null | undefined): string {
-      return (mounted && mounted.mountPath) || state.syncRootPath || '';
     }
 
     private _resolveStatusText(state: RendererState, mounted: MountedInfo | null | undefined, mounting: boolean): string {
@@ -225,8 +223,7 @@ namespace TeleVaultUI {
         return fallbackLetter ? `Unidade montada em ${fallbackLetter}:` : 'Unidade montada.';
       }
       if (this._isNativeMode(response, response.mounted)) {
-        const syncPath = this._resolveSyncRootPath(response, response.mounted);
-        return syncPath ? `Pasta nativa conectada em ${syncPath}.` : 'Pasta nativa conectada ao Explorer.';
+        return 'TeleVault conectado ao Windows Explorer.';
       }
       const letter = response.mounted?.letter || fallbackLetter;
       return letter ? `Unidade montada em ${letter}:` : 'Unidade montada.';
@@ -245,10 +242,43 @@ namespace TeleVaultUI {
       if (ok) this._toast.show('WinFsp instalado! A unidade agora aceita arquivos de qualquer tamanho.');
     }
 
+    private _closeIntegrityDetails(): void {
+      this._dom.byId<HTMLDialogElement>('integrity-details-dialog')?.close();
+    }
+
+    private _showIntegrityDetails(result: IntegrityResult): void {
+      const dialog = this._dom.byId<HTMLDialogElement>('integrity-details-dialog');
+      const list = this._dom.byId<HTMLUListElement>('integrity-details-list');
+      if (!dialog || !list) return;
+
+      list.replaceChildren();
+      for (const error of result.errors || []) {
+        const item = document.createElement('li');
+        item.className = 'integrity-detail-item';
+        const path = document.createElement('code');
+        path.className = 'integrity-detail-path';
+        path.textContent = error.path || 'Caminho não informado';
+        const reason = document.createElement('p');
+        reason.className = 'integrity-detail-reason';
+        reason.textContent = error.reason || 'A verificação identificou uma inconsistência sem descrição.';
+        item.append(path, reason);
+        if (typeof error.msgId === 'number') {
+          const messageId = document.createElement('small');
+          messageId.className = 'integrity-detail-meta';
+          messageId.textContent = `ID da mensagem no Telegram: ${error.msgId}`;
+          item.appendChild(messageId);
+        }
+        list.appendChild(item);
+      }
+
+      if (!dialog.open) dialog.showModal();
+    }
+
     private async _verifyIntegrity(): Promise<void> {
       const res = await this._ipc.call<IntegrityResult>(this._dom.byId('btnVerifyIntegrity'), 'verificarIntegridade', {});
       if (!res) return;
       this._renderIntegrity(res);
+      if (!res.ok) this._showIntegrityDetails(res);
       this._toast.show(res.ok ? 'Integridade verificada com sucesso.' : 'Divergência encontrada na verificação!', !res.ok);
     }
   }

@@ -675,6 +675,19 @@
             </div>
           </div>
           <p class="info-inline hidden" id="integrityResult"></p>
+          <dialog id="integrity-details-dialog" aria-labelledby="integrity-details-title">
+            <section class="drive-sync-body integrity-details-body">
+              <header class="card-top">
+                <h2 id="integrity-details-title">Divergências na verificação</h2>
+                <button type="button" class="ico-btn-sm" id="btnCloseIntegrityDetails" title="Fechar" aria-label="Fechar detalhes da verificação">
+                  <svg class="ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>
+              </header>
+              <p class="hint">Os itens abaixo explicam o que não correspondeu durante a verificação de integridade.</p>
+              <ul id="integrity-details-list" class="integrity-details-list" aria-label="Lista de divergências"></ul>
+              <button type="button" class="prim full-w" id="btnCloseIntegrityDetailsFooter">Fechar</button>
+            </section>
+          </dialog>
         </div>
       </div>
 

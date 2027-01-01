@@ -15,6 +15,7 @@ namespace TeleVaultUI {
     private _autoSaveTimer: ReturnType<typeof setTimeout> | null;
     private _loaded: boolean;
     private _mountMode = 'rclone';
+    private _syncRootPath = '';
     private _partSizeMib = 20;
     private _botRows: BotRepeaterRowState[] = [];
 
@@ -122,14 +123,16 @@ namespace TeleVaultUI {
     }
 
     private _applyMountMode(mode: string | undefined, syncRootPath: string | undefined): void {
+      if (typeof syncRootPath === 'string') this._syncRootPath = syncRootPath;
       this._mountMode = applyMountModeToDom(this._dom, mode, syncRootPath);
     }
 
     private async _pickSyncRoot(): Promise<void> {
       const res = await this._ipc.call<{ path?: string }>(this._dom.byId('btnPickSyncRoot'), 'escolherSyncRoot');
       if (!res || typeof res.path !== 'string') return;
+      this._syncRootPath = res.path;
       const input = this._dom.byId<HTMLInputElement>('optSyncRootPath');
-      if (input) input.value = res.path;
+      if (input) input.value = 'TeleVault';
       this.saveCurrent({ silent: true });
     }
 
@@ -342,7 +345,6 @@ namespace TeleVaultUI {
     }
 
     private _readFormPayload(transfersSimultaneas: number, tuning: Record<string, number>): OptionsPayload {
-      const syncRootInput = this._dom.byId<HTMLInputElement>('optSyncRootPath');
       return {
         autoMount: this._dom.byId<HTMLInputElement>('optAutoMount')!.checked,
         autoStart: this._dom.byId<HTMLInputElement>('optAutoStart')!.checked,
@@ -355,7 +357,7 @@ namespace TeleVaultUI {
         partSizeMib: this._partSizeMib,
         uploadLimitKibPerSec: tuning.uploadLimitKibPerSec,
         downloadLimitKibPerSec: tuning.downloadLimitKibPerSec,
-        syncRootPath: syncRootInput ? syncRootInput.value.trim() : undefined,
+        syncRootPath: this._syncRootPath,
         tuning,
       };
     }

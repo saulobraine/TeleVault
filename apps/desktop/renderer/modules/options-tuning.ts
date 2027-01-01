@@ -267,7 +267,7 @@ namespace TeleVaultUI {
       btn.setAttribute('aria-pressed', String(active));
     });
     const input = dom.byId<HTMLInputElement>('optSyncRootPath');
-    if (input && typeof syncRootPath === 'string') input.value = syncRootPath;
+    if (input && typeof syncRootPath === 'string') input.value = syncRootPath ? 'TeleVault' : '';
     dom.byId('optSyncRootRow')?.classList.toggle('hidden', normalized !== 'cfapi');
     return normalized;
   }

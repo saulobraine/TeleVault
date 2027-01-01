@@ -371,6 +371,7 @@ export class Engine {
   salvarSync(opts: { conversas?: SyncDialogEntry[]; auto?: boolean }): Record<string, unknown> { return this.syncCoordinator.saveSync(opts); }
   saveSync(opts: { conversas?: SyncDialogEntry[]; auto?: boolean }): Record<string, unknown> { return this.salvarSync(opts); }
   sincronizar(): Promise<number> { return this.syncCoordinator.syncNow(); }
+  sincronizarFaltantes(): Promise<number> { return this.syncCoordinator.syncMissingNow(); }
   cicloPastas(completo: boolean): Promise<void> { return this.syncCoordinator.runFolderCycle(completo); }
   reativarPasta(chave: string): Record<string, unknown> { return this.syncCoordinator.reactivateFolder(chave); }
   pausarPasta(chave: string): Record<string, unknown> { return this.syncCoordinator.pauseFolder(chave); }

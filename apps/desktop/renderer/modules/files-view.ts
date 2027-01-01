@@ -287,7 +287,7 @@ namespace TeleVaultUI {
     render(state: RendererState): void {
       this._lastState = state;
       this._renderMountStatus(state);
-      this._dom.toggleHidden('btnForceLocalCloudSync', state.mounted?.mode !== 'cfapi');
+      this._renderDriveSyncAvailability(state);
       this._renderNvmeCache(state);
       this._renderFolderTree();
       this._renderBreadcrumb();
@@ -392,9 +392,37 @@ namespace TeleVaultUI {
     }
 
     private _renderMountStatus(state: RendererState): void { renderMountStatusBadge(this._dom, state); }
+
+    private _supportsDriveSync(state: RendererState | null = this._lastState): boolean {
+      return state?.mounted?.mode === 'cfapi';
+    }
+
+    private _renderDriveSyncAvailability(state: RendererState): void {
+      const supported = this._supportsDriveSync(state);
+      this._dom.toggleHidden('btnForceLocalCloudSync', !supported);
+      this._dom.toggleHidden('btn-open-drive-sync-all', !supported);
+      this._dom.toggleHidden('btn-open-drive-sync-selected', !supported || this._selectedPaths.size === 0);
+      if (!supported && this._dom.byId<HTMLDialogElement>('drive-sync-dialog')?.open && !this._driveSyncJobActive) {
+        this._closeDriveSyncDialog();
+      }
+    }
+
+    private _driveSyncErrorMessage(error: unknown, fallback: string): string {
+      const detail = typeof error === 'string'
+        ? error.trim()
+        : error && typeof error === 'object' && 'message' in error && typeof error.message === 'string'
+          ? error.message.trim()
+          : '';
+      return detail ? `${fallback} ${detail}` : fallback;
+    }
+
     private _renderNvmeCache(state: RendererState): void { renderNvmeCacheState(this._dom, state); }
 
     private _openDriveSyncDialog(scope: DriveSyncScope): void {
+      if (this._lastState && !this._supportsDriveSync()) {
+        this._showFileToast('A sincronização bidirecional exige a unidade montada no modo nativo Cloud Files (CfAPI).');
+        return;
+      }
       if (this._driveSyncJobActive) {
         this._showFileToast('Já há uma sincronização em andamento.');
         return;
@@ -550,8 +578,8 @@ namespace TeleVaultUI {
         }
         this._driveSyncPreview = preview;
         this._renderDriveSyncPreview(preview);
-      } catch {
-        this._dom.setText('drive-sync-preview-message', 'Falha ao analisar. Nenhuma ação foi iniciada. Tente novamente.');
+      } catch (error: unknown) {
+        this._dom.setText('drive-sync-preview-message', this._driveSyncErrorMessage(error, 'Falha ao analisar. Nenhuma ação foi iniciada.'));
       } finally {
         if (button) { button.disabled = false; button.textContent = 'Analisar alterações'; }
       }
@@ -834,8 +862,8 @@ namespace TeleVaultUI {
         this._pollDriveSyncJob();
         if (this._driveSyncPollTimer) clearInterval(this._driveSyncPollTimer);
         this._driveSyncPollTimer = setInterval(() => this._pollDriveSyncJob(), 900);
-      } catch {
-        this._dom.setText('drive-sync-preview-message', 'Falha ao iniciar. Verifique o estado e gere uma nova prévia antes de tentar novamente.');
+      } catch (error: unknown) {
+        this._dom.setText('drive-sync-preview-message', this._driveSyncErrorMessage(error, 'Falha ao iniciar. Verifique o estado e gere uma nova prévia antes de tentar novamente.'));
         if (button) button.disabled = false;
       }
     }
@@ -856,8 +884,8 @@ namespace TeleVaultUI {
           return;
         }
         this._renderDriveSyncJob(response.data);
-      } catch {
-        this._dom.setText('drive-sync-job-status', 'Estado temporariamente indisponível; tentando consultar novamente.');
+      } catch (error: unknown) {
+        this._dom.setText('drive-sync-job-status', this._driveSyncErrorMessage(error, 'Estado temporariamente indisponível; tentando consultar novamente.'));
       } finally {
         this._driveSyncPollInFlight = false;
       }
@@ -984,9 +1012,9 @@ namespace TeleVaultUI {
           return;
         }
         if (response.data) this._renderDriveSyncJob(response.data);
-      } catch {
+      } catch (error: unknown) {
         if (button) { button.disabled = false; button.textContent = 'Cancelar'; }
-        this._dom.setText('drive-sync-job-status', 'Não foi possível confirmar o cancelamento. O job continua sendo consultado.');
+        this._dom.setText('drive-sync-job-status', this._driveSyncErrorMessage(error, 'Não foi possível confirmar o cancelamento. O job continua sendo consultado.'));
       }
     }
 
@@ -1697,7 +1725,7 @@ namespace TeleVaultUI {
       const count = this._selectedPaths.size;
       this._dom.toggleHidden('files-selection-bar', count === 0);
       this._dom.setText('files-selection-count', `${count} selecionado${count === 1 ? '' : 's'}`);
-      this._dom.toggleHidden('btn-open-drive-sync-selected', count === 0);
+      this._dom.toggleHidden('btn-open-drive-sync-selected', count === 0 || !this._supportsDriveSync());
       this._dom.setText('btn-open-drive-sync-selected', `Sincronizar selecionados (${count})`);
     }
 
@@ -1870,7 +1898,7 @@ namespace TeleVaultUI {
       }
     }
     private _syncUploadDestinations(): void {
-      const destination = formatFilesDisplayPath(this._lastState, this._currentDir);
+      const destination = formatFilesLabelPath(this._lastState, this._currentDir);
       for (const destElement of this._dom.queryAll('[data-drop-dest]')) destElement.textContent = destination;
     }
 
