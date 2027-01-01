@@ -235,6 +235,8 @@ export interface UploadState {
   floods: number;
   floodMs: number;
   retries: number;
+  /** Ephemeral, non-secret identifier shared by phase logs for one upload run. */
+  correlationId?: string;
   lastBotName?: string;
   /** Total upload size, used only for progress-fraction heartbeats. */
   totalBytes?: number;
