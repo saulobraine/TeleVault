@@ -2,7 +2,7 @@
 
 **Data:** 01/01/2027
 **Branch:** `fix/sincronizacao-cfapi-integridade`
-**Base:** `origin/develop` (`af91d84fb6879d02e2103f875127e26fdc914426`)
+**Base:** `origin/develop` (`73a1c4b5e2e9acf7143303d897feb2f2c9f095c6`)
 **PR:** https://github.com/saulobraine/TeleVault/pull/283
 
 ## Diagnóstico
@@ -34,7 +34,7 @@ A correção legítima é ajustar somente o mock para ecoar o `knownMsgId` receb
 3. Confirmar o contrato de `FindIndexResult.msgId` e o retorno real de `findLatestIndex()`. **Concluída.**
 4. Corrigir o mock para retornar o ID confirmado, sem enfraquecer asserções. **Concluída.**
 5. Executar compilação e teste direcionado. **Concluída:** após atualizar a base com o merge da PR #286, TypeScript compilou e o teste direcionado passou (1/1).
-6. Executar suíte integral e QA; corrigir todas as falhas até aprovação. **Concluída:** na base atualizada, 2.335 pass, 0 fail, 6 skips; QA 21/21; protótipos 424/424; tokens 252/252; capturas 17/17; 0 erros de console/renderer.
+6. Executar suíte integral e QA após incorporar a PR #285; **Concluída:** 2.336 pass, 0 fail, 6 skips; QA 21/21; protótipos 424/424; tokens 252/252; capturas 17/17; 0 erros de console/renderer.
 7. Atualizar a PR e acompanhar Node 22, Node 24 e Linux até todos verdes. **Pendente:** aguarda push desta correção e nova execução do CI.
 8. Integrar somente com CI verde e mergeabilidade limpa. **Pendente.**
 9. Validar os fluxos críticos pós-merge e remover a worktree/branch somente sem arquivos exclusivos ou alterações locais. **Pendente.**
@@ -61,6 +61,14 @@ A correção legítima é ajustar somente o mock para ecoar o `knownMsgId` receb
 - Contrato: `FindIndexResult.msgId` é obrigatório em `apps/desktop/src/telegram/protocol.ts`.
 - Implementação: `findLatestIndex()` retorna `msgId` ao produzir `same: true`.
 
+- Suíte integral após incorporar PR #285: 2.336 pass, 0 fail, 6 skips (job local 02107f0478d1).
+- QA após PR #285: 21/21 gates; protótipos 424/424; tokens 252/252; capturas 17/17; zero erros de console/renderer (job eef0dadec721).
+
 ## Rollback e segurança
 
 A alteração limita-se ao fixture de teste e a este plano. Se o teste continuar falhando, não publicar nem mergear; investigar o fluxo de `runBackupNow` e a confirmação remota. Não alterar a lógica fail-closed para acomodar mocks incompletos.
+
+## Registro de integracao da PR #285
+
+A PR #285 foi integrada em develop (merge SHA 73a1c4b5) e incorporada nesta branch por merge commit chore(sync): integrar atualização de sincronização local. Os arquivos globals.d.ts e index.html foram auto-mergeados sem conflito. A suite completa e a QA estao sendo repetidas sobre a base atualizada.
+\n
